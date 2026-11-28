@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Correction to 0.5.0: the Z1 preset is kinematic because Menagerie's Z1 servos chatter between their force limits on
+  large moves (mujoco_menagerie#363), not because they cannot hold the arm against gravity (peak gravity torque is
+  about 15 N·m against 30-60 N·m limits). The preset comment now says so.
+
 ## 0.5.0 (2026-11-28)
 
 Multi-step tasks: "pick the part and put it in the bin" is one preview and one approval. Nothing widens the envelope.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-11-29)
 
 Self-collision gets a planning margin, like the floor and obstacles; this closes the known gap listed in 0.5.0.
 Nothing widens the envelope.

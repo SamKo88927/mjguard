@@ -168,6 +168,21 @@ class ArmModel:
             key = self._pair(c.geom1, c.geom2)
             self.rest_contacts[key] = max(self.rest_contacts.get(key, 0.0), -float(c.dist))
 
+        # Self-clearance: plans keep arm links this far from each other (and from the robot's fixed base). The pairs
+        # are the ones MuJoCo itself would collide (contype/conaffinity, parent and weld filter, <exclude>, explicit
+        # <pair>), minus pairs whose relative pose no arm joint changes, minus pairs in contact at rest. Distances
+        # come from mj_geomDistance, only for pairs whose bounding spheres are within the margin. MuJoCo's contact
+        # distances with geom_margin were tried first and rejected: they missed pairs inside the margin and put a
+        # capsule 19 mm from a cylinder that mj_geomDistance (witness points checked) put 3.9 mm away.
+        self.self_margin = config.limits.self_clearance_mm / 1000
+        self._self_pairs = self._self_candidates() if self.self_margin > 0 else np.zeros((0, 2), dtype=int)
+        self._self_reach = m.geom_rbound[self._self_pairs[:, 0]] + m.geom_rbound[self._self_pairs[:, 1]]
+        # Pairs already closer than the margin at rest (but not touching) are part of the design too: allowed down to
+        # their rest gap minus a tolerance, and listed by `mjguard check`.
+        self.rest_self_gaps: dict[frozenset[int], float] = {
+            pair: gap for pair, (gap, _, _) in self.self_gaps(self.home, self.home_gripper).items() if gap >= 0
+        }
+
     def _raw_contacts(self, q: Sequence[float] | Vec, gripper: Sequence[float] | Vec | None) -> list[Any]:
         self.set(q, gripper)
         mj.mj_collision(self.m, self.d)
@@ -178,6 +193,108 @@ class ArmModel:
             if c.dist < 0
             and (c.geom1 in moving or c.geom2 in moving)
             and self._chain[int(self.m.geom_bodyid[c.geom1])] != self._chain[int(self.m.geom_bodyid[c.geom2])]
+        ]
+
+    def _self_candidates(self) -> NDArray[np.int_]:
+        """Geom pairs (arm against arm or the robot's fixed base) that MuJoCo would collide and an arm motion can
+        bring together."""
+        m = self.m
+        moving = set(self.moving_geoms)
+        robot = [
+            g for g in range(m.ngeom) if (m.geom_contype[g] or m.geom_conaffinity[g]) and int(m.geom_bodyid[g]) > 0
+        ]
+        excluded = {int(s) for s in m.exclude_signature}
+        filter_parent = not (int(m.opt.disableflags) & int(mj.mjtDisableBit.mjDSBL_FILTERPARENT))
+        weld = m.body_weldid
+
+        def filtered(b1: int, b2: int) -> bool:
+            w1, w2 = int(weld[b1]), int(weld[b2])
+            if w1 == w2:
+                return True
+            if filter_parent and (
+                (w1 > 0 and int(weld[m.body_parentid[w1]]) == w2) or (w2 > 0 and int(weld[m.body_parentid[w2]]) == w1)
+            ):
+                return True
+            return (min(b1, b2) << 16) + max(b1, b2) in excluded
+
+        pairs: set[tuple[int, int]] = set()
+        for i, g1 in enumerate(robot):
+            for g2 in robot[i + 1 :]:
+                b1, b2 = int(m.geom_bodyid[g1]), int(m.geom_bodyid[g2])
+                if not (
+                    (int(m.geom_contype[g1]) & int(m.geom_conaffinity[g2]))
+                    or (int(m.geom_contype[g2]) & int(m.geom_conaffinity[g1]))
+                ):
+                    continue
+                if not filtered(b1, b2):
+                    pairs.add((g1, g2))
+        for k in range(m.npair):  # explicit <pair> elements collide whatever the filters say
+            g1, g2 = sorted((int(m.pair_geom1[k]), int(m.pair_geom2[k])))
+            if int(m.geom_bodyid[g1]) > 0 and int(m.geom_bodyid[g2]) > 0:
+                pairs.add((g1, g2))
+        keep = [
+            (g1, g2)
+            for g1, g2 in sorted(pairs)
+            if (g1 in moving or g2 in moving)
+            and self._chain[int(m.geom_bodyid[g1])] != self._chain[int(m.geom_bodyid[g2])]
+            and self._pair(g1, g2) not in self.rest_contacts
+        ]
+        return np.array(keep, dtype=int).reshape(-1, 2)
+
+    def self_gaps(
+        self, q: Sequence[float] | Vec, gripper: Sequence[float] | Vec | None = None
+    ) -> dict[frozenset[int], tuple[float, int, int]]:
+        """Pairs of arm bodies closer than the self-clearance margin: body pair -> (signed gap in m, geom, geom).
+
+        Negative means penetrating; the contact check owns those. Pairs farther than the margin are left out.
+        """
+        out: dict[frozenset[int], tuple[float, int, int]] = {}
+        if not len(self._self_pairs):
+            return out
+        self.set(q, gripper)
+        a, b = self._self_pairs[:, 0], self._self_pairs[:, 1]
+        near = np.linalg.norm(self.d.geom_xpos[a] - self.d.geom_xpos[b], axis=1) - self._self_reach < self.self_margin
+        for g1, g2 in self._self_pairs[near]:
+            gap = float(mj.mj_geomDistance(self.m, self.d, int(g1), int(g2), self.self_margin, self._ft))
+            if gap < self.self_margin:
+                pair = self._pair(int(g1), int(g2))
+                if pair not in out or gap < out[pair][0]:
+                    out[pair] = (gap, int(g1), int(g2))
+        return out
+
+    def self_limit(self, pair: frozenset[int]) -> float:
+        """How close (m) plans may bring this pair: the margin, or a rest-close pair's rest gap minus a tolerance."""
+        rest = self.rest_self_gaps.get(pair)
+        if rest is None:
+            return self.self_margin
+        return min(self.self_margin, rest - REST_CONTACT_TOLERANCE_M)
+
+    def self_clearance(
+        self,
+        q: Sequence[float] | Vec,
+        gripper: Sequence[float] | Vec | None = None,
+        limits: dict[frozenset[int], float] | None = None,
+    ) -> tuple[float, str, str, float] | None:
+        """The pair that falls furthest below its limit: (gap mm, body, body, limit mm), or None if every pair keeps it.
+
+        `limits` overrides the limit (m) per pair, for an arm that starts inside the margin. Penetrating pairs are left
+        to the contact check.
+        """
+        worst: tuple[float, str, str, float] | None = None
+        short = 0.0
+        for pair, (gap, g1, g2) in self.self_gaps(q, gripper).items():
+            if gap < 0:
+                continue
+            limit = limits[pair] if limits is not None and pair in limits else self.self_limit(pair)
+            if gap < limit and limit - gap > short:
+                short = limit - gap
+                worst = (gap * 1000, self.geom_label(g1), self.geom_label(g2), limit * 1000)
+        return worst
+
+    def describe_rest_self_gaps(self) -> list[dict[str, Any]]:
+        return [
+            {"bodies": sorted(self._pair_label(k) for k in pair), "gap_mm_at_rest": round(gap * 1000, 1)}
+            for pair, gap in self.rest_self_gaps.items()
         ]
 
     def _pair(self, g1: int, g2: int) -> frozenset[int]:

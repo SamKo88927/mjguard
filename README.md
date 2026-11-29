@@ -41,6 +41,7 @@ Every motion is planned into joint-space waypoints, and **every waypoint** is ch
 | Contacts between moving links and the rest of the scene, from MuJoCo's own collision pipeline | `COLLISION`, `TABLE_COLLISION` |
 | Distance from every moving collision geom (meshes included) and the tool point to the floor or table, with a planning margin above the hard limit | `TABLE_CLEARANCE` |
 | Distance from every moving collision geom to every obstacle in the config, with the same planning margin | `OBSTACLE_CLEARANCE`, `COLLISION` |
+| Distance between every pair of arm links that can collide (and each link and the robot's base), at least `self_clearance_mm` (5 mm by default) | `SELF_CLEARANCE` |
 | An optional workspace box for the tool point | `WORKSPACE` |
 | After the motion: the arm actually arrived (settled within `arrival_tolerance_mm`, default the planning margin) | `TARGET_MISSED` |
 | IK convergence: a miss beyond 1 mm or 1.5° is a refusal, never a "close enough" plan | `UNREACHABLE` |
@@ -48,7 +49,8 @@ Every motion is planned into joint-space waypoints, and **every waypoint** is ch
 While the motion runs, and again after the servos settle, a monitor checks what the robot **actually** did and
 halts it (`ENVELOPE_BREACH`) if the measured arm crosses a hard limit (floor or obstacle) or touches anything. Plans keep a margin
 (10 mm by default) above that limit: under physics, the UR5e and Panda presets settle about 6 mm below their plan,
-and a test pins that they stay above the hard limit.
+and a test pins that they stay above the hard limit. Self-collision works the same way with contact as the hard
+limit: plans keep arm links `self_clearance_mm` apart, because hobby servos sag links up to 7 mm closer than planned.
 
 ## Refusals a model can use
 
@@ -108,6 +110,7 @@ min_clearance_mm = 20       # hard limit, enforced on the measured arm
 planning_margin_mm = 10     # plans keep 30 mm
 workspace_mm = { x = [-600, 600], y = [-600, 600] }
 obstacle_clearance_mm = 10   # hard limit on the measured arm; plans keep 10 + planning_margin_mm
+self_clearance_mm = 5       # plans keep arm links this far apart; contact is the hard limit; 0 turns it off
 
 [gripper]                   # optional
 joints = ["finger_left", "finger_right"]
@@ -134,7 +137,8 @@ contacts the model already has in its rest pose (Kinova Gen3's base and shoulder
 a UR shoulder sits on the floor) are allowed up to the depth they have at rest, and `mjguard check` lists them; and
 bodies whose relative pose depends only on gripper joints (two fingers) are not checked against each other. Fingers
 against the arm, the table and obstacles are. Contacts with a configured obstacle are never allowed, at rest or
-otherwise.
+otherwise. The same goes for self-clearance: link pairs already closer than `self_clearance_mm` at rest (the
+low-cost arm's upper arm sits 0.9 mm from its base) keep their rest gap, less 2 mm, and `mjguard check` lists them.
 
 Links whose moving joints all spin about a vertical axis (a turret on its base) cannot change height, so they are
 exempt from the clearance check; they are still collision-checked.

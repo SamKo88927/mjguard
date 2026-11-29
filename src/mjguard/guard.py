@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -18,6 +18,7 @@ CODES = {
     "TABLE_COLLISION": "a moving part would touch the floor or table",
     "COLLISION": "the arm would touch itself, an obstacle or something else in the scene",
     "OBSTACLE_CLEARANCE": "a moving part would come too close to a configured obstacle",
+    "SELF_CLEARANCE": "two parts of the arm would come too close to each other",
     "WORKSPACE": "the tool point would leave the configured workspace box",
     "UNREACHABLE": "no joint solution reaches the target within tolerance",
     "BAD_TARGET": "the request is malformed",
@@ -66,8 +67,15 @@ def _mm(v: float) -> float:
     return round(v * 1000.0, 1)
 
 
-Thresholds = tuple[float, float, dict[frozenset[int], float]]
-"""(floor clearance mm, obstacle gap mm, tolerated contact depths) a plan must respect, given where it starts."""
+class Thresholds(NamedTuple):
+    """What a plan must respect, given where it starts."""
+
+    floor_mm: float
+    obstacle_mm: float
+    tolerated: dict[frozenset[int], float]
+    """Contacts the arm starts in: pair -> depth (m) it may keep."""
+    self_limits: dict[frozenset[int], float]
+    """Arm pairs that start inside the self-clearance margin: pair -> gap (m) they may not go below."""
 
 
 class Guard:
@@ -111,8 +119,9 @@ class Guard:
         it starts, but it may move: otherwise every motion, including moving away, would be refused and the arm
         would be stuck. Below the hard limit (an arm the monitor halted) the same holds: it may only move away.
         Contacts the arm starts in (it was halted touching itself or the floor) may not get deeper, and no new
-        contact may appear; contacts with a configured obstacle are never tolerated. The monitor enforces the hard
-        limits on the measured arm.
+        contact may appear; contacts with a configured obstacle are never tolerated. Two arm links that start closer
+        than their self-clearance limit may not get closer than they start (each pair on its own). The monitor
+        enforces the hard limits on the measured arm.
         """
         floor = self.limits.planning_clearance_mm
         start_clearance = self.model.clearance_mm(start, gripper)
@@ -122,7 +131,11 @@ class Guard:
         start_gap = self.model.obstacle_clearance(start, gripper)[0]
         if start_gap < obstacle:
             obstacle = start_gap - RELAX_TOLERANCE_MM
-        return floor, obstacle, self.model.contact_depths(start, gripper)
+        self_limits: dict[frozenset[int], float] = {}
+        for pair, (gap, _, _) in self.model.self_gaps(start, gripper).items():
+            if 0 <= gap < self.model.self_limit(pair):
+                self_limits[pair] = gap - RELAX_TOLERANCE_MM / 1000
+        return Thresholds(floor, obstacle, self.model.contact_depths(start, gripper), self_limits)
 
     def check_configuration(
         self, q: Vec, gripper: Vec | None = None, thresholds: Thresholds | None = None
@@ -134,10 +147,8 @@ class Guard:
         self, q: Vec, gripper: Vec | None = None, thresholds: Thresholds | None = None
     ) -> tuple[Refusal | None, float, float]:
         """(refusal, floor clearance mm, obstacle gap mm) for one configuration."""
-        floor_mm, obstacle_mm, tolerated = thresholds or (
-            self.limits.planning_clearance_mm,
-            self.limits.planning_obstacle_mm,
-            {},
+        floor_mm, obstacle_mm, tolerated, self_limits = thresholds or Thresholds(
+            self.limits.planning_clearance_mm, self.limits.planning_obstacle_mm, {}, {}
         )
         refusal = self.check_joints(q)
         if refusal is not None:
@@ -171,6 +182,18 @@ class Guard:
                         "gap_mm": round(max(gap, 0), 1),
                         "limit_mm": round(obstacle_mm, 1),
                     },
+                ),
+                clearance,
+                gap,
+            )
+        near = self.model.self_clearance(q, gripper, self_limits)
+        if near is not None:
+            self_gap, a, b, limit = near
+            return (
+                Refusal(
+                    "SELF_CLEARANCE",
+                    f"{a} would be {self_gap:.1f} mm from {b}; plans keep arm parts at least {limit:.4g} mm apart",
+                    {"a": a, "b": b, "gap_mm": round(self_gap, 1), "limit_mm": round(limit, 1)},
                 ),
                 clearance,
                 gap,
@@ -376,6 +399,7 @@ class Guard:
             "has_gripper": self.config.gripper is not None,
             "obstacle_clearance_mm": lim.obstacle_clearance_mm,
             "planning_obstacle_mm": lim.planning_obstacle_mm,
+            "self_clearance_mm": lim.self_clearance_mm,
             "obstacles": [
                 {"name": o.name, "shape": o.shape, "size_mm": list(o.size_mm), "center_mm": list(o.center_mm)}
                 for o in self.config.obstacles

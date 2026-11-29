@@ -73,14 +73,13 @@ def test_preset(preset: str) -> None:
             target[0], target[1], target[2], tool_down=line["state"]["tool"]["axis"][2] < -0.99, path="line"
         )
         # A straight line is a stricter path than any-path; some arms (the Z1 folds its wrist into its upper arm)
-        # cannot take it here, and must say why in geometric terms.
-        # ENVELOPE_BREACH: the Z1's links brush each other under physics lag (self-collision has no planning margin
-        # yet, see CHANGELOG 0.5.0); the monitor halting it is the safety layer working.
+        # cannot take it here, and must say why in geometric terms. Since 0.6.0 self-collision has a planning
+        # margin too, so a line that would brush the arm's own links is refused before it runs (no ENVELOPE_BREACH).
         assert down["ok"] is True or down["refusal"]["code"] in {
             "COLLISION",
             "TABLE_CLEARANCE",
+            "SELF_CLEARANCE",
             "UNREACHABLE",
-            "ENVELOPE_BREACH",
         }
     assert executor.rest()["ok"] is True
 
@@ -112,6 +111,34 @@ def test_check_lists_contacts_allowed_from_the_rest_pose(capsys: pytest.CaptureF
     report = json.loads(capsys.readouterr().out)
     pairs = [c["bodies"] for c in report["contacts_allowed_from_rest_pose"]]
     assert ["base_link", "shoulder_link"] in pairs
+
+
+def test_check_lists_self_gaps_inside_the_margin_at_rest(capsys: pytest.CaptureFixture[str]) -> None:
+    """The low-cost arm's upper arm sits 0.9 mm from its base at rest: allowed, but listed."""
+    import json
+
+    from mjguard.cli import main
+
+    assert main(["check", "low_cost_robot_arm"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    gaps = {tuple(c["bodies"]): c["gap_mm_at_rest"] for c in report["self_gaps_allowed_from_rest_pose"]}
+    assert 0 < gaps[("base_link", "shoulder_to_elbow")] < 2
+
+
+@pytest.mark.parametrize("joints_deg", [(68, -66, 74, 73, 53), (-8, -74, 59, 92, -1), (72, -71, 72, 74, -38)])
+def test_self_margin_keeps_a_sagging_hobby_arm_off_itself(joints_deg: tuple[float, ...]) -> None:
+    """Found by a random search on SO-ARM101 under physics with the margin off: each fast fold passed planning 0.6 to
+    2 mm from self-contact, then the gripper sagged into the shoulder and the monitor halted the arm. With the
+    preset's self margin it is refused before anything moves."""
+    from dataclasses import replace
+
+    config = load("so_arm101")
+    target = dict(zip(config.joints, joints_deg, strict=True))
+    off = replace(config, limits=replace(config.limits, self_clearance_mm=0))
+    r = Executor(off, SimTransport(off)).move_joints(target, speed=1.0)
+    assert r["ok"] is False and r["refusal"]["code"] == "ENVELOPE_BREACH" and "contact" in r["refusal"]["message"]
+    r = Executor(config, SimTransport(config)).move_joints(target, speed=1.0)
+    assert r["ok"] is False and r["refusal"]["code"] == "SELF_CLEARANCE"
 
 
 @pytest.mark.parametrize(

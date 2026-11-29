@@ -38,6 +38,9 @@ class Limits:
     obstacle_clearance_mm: float = 10.0
     """Hard limit: the measured arm is halted if a moving collision geom gets closer to a configured obstacle.
     Plans keep this plus planning_margin_mm, like the floor."""
+    self_clearance_mm: float = 5.0
+    """Plans keep every pair of arm links that can collide (and each link and the robot's fixed base) at least this
+    far apart. 0 turns it off. Contacts stay the hard limit on the measured arm."""
     position_tolerance_mm: float = 1.0
     angle_tolerance_deg: float = 1.5
 
@@ -65,6 +68,8 @@ class Limits:
             math.isfinite(self.arrival_tolerance_mm) and self.arrival_tolerance_mm > 0
         ):
             raise ConfigError("limits.arrival_tolerance_mm must be a positive number")
+        if not (math.isfinite(self.self_clearance_mm) and self.self_clearance_mm >= 0):
+            raise ConfigError("limits.self_clearance_mm must be >= 0")
         if not (math.isfinite(self.planning_margin_mm) and self.planning_margin_mm >= 0):
             raise ConfigError("limits.planning_margin_mm must be >= 0")
         if not (math.isfinite(self.joint_margin_deg) and self.joint_margin_deg >= 0):

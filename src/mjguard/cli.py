@@ -80,6 +80,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "rest_clearance_mm": round(clearance, 1),
                 "moving_collision_geoms": len(guard.model.moving_geoms),
                 "contacts_allowed_from_rest_pose": guard.model.describe_rest_contacts(),
+                "self_gaps_allowed_from_rest_pose": guard.model.describe_rest_self_gaps(),
                 "physics": bool(config.actuators),
                 "limits": guard.describe(),
             }

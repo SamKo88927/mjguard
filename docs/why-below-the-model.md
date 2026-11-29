@@ -18,7 +18,7 @@ model ──► MCP tool ──► plan (IK, joint-space or straight-line waypoi
                          │
                          ▼
                check every waypoint in the robot's own MuJoCo model
-               (joint limits, contacts, floor clearance, obstacle clearance, workspace)
+               (joint limits, contacts, floor, obstacle and self clearance, workspace)
                          │                         │
                          ▼                         ▼
                transport.follow             refusal: code + message +
@@ -71,6 +71,19 @@ limit enforced on the measured arm; obstacles did not. Fix: the configured obsta
 measured arm too, and plans keep it plus each robot's planning margin. A physics test on four arms runs three
 approach cycles each and checks the measured gap every time. An arm that starts below a hard limit (after a halt)
 may only move away from it; contacts are never relaxed.
+
+**Self-collision had no margin.** Floor and obstacles had a planning margin above a hard limit; the arm's own links
+had only the contact check, so a plan could pass a link a fraction of a millimetre from another. 0.5.0 shipped with
+this as a known gap after the Z1 brushed its own links on a straight-line descent and was halted. A random search
+with the margin off found it on three arms: fast folds that passed planning 0.6 to 4 mm from self-contact ended in
+contact under physics (SO-ARM101 gripper into its shoulder, YAM, and the test arm's finger into its base), and the
+monitor halted them. Fix: plans keep every pair of arm links that can collide at least `self_clearance_mm` apart
+(5 mm by default; 10 mm for SO-ARM101 and 8 mm for YAM, whose servos sagged links up to 6.8 and 4.4 mm closer than
+planned). Pairs already that close at rest keep their rest gap, and an arm that starts inside the margin may move
+but not get closer, as with the floor. The monitor's hard limit stays contact: a measured gap limit would halt arms
+for the sag the margin already budgets for, with no safety gain over halting on contact. Distances come from
+`mj_geomDistance` for pairs whose bounding spheres are within the margin; MuJoCo contacts with a geom margin were
+faster to write but missed pairs and overstated some capsule-to-cylinder gaps by 15 mm.
 
 **Designed-in contacts looked like collisions.** Bringing up thirteen arms from MuJoCo Menagerie, three failed their
 own rest pose: Kinova Gen3's base and shoulder hulls overlap by 12 mm, YAM's closed fingers touch, and a UR10e

@@ -25,3 +25,6 @@ ctrl_open = 0.037
 [limits]
 min_clearance_mm = 20
 planning_margin_mm = 10
+# Under gravity its servos let links sag up to 4.4 mm closer to each other than planned (60 random joint moves that
+# end 0.5-8 mm from self-contact); the default 5 mm self-clearance would leave under 1 mm.
+self_clearance_mm = 8

@@ -73,6 +73,18 @@ def _zh_obstacle(d: Details) -> str:
     return f"會太靠近{gap}{name}{tail}，已停止規劃"
 
 
+def _en_self(d: Details) -> str:
+    short = _short(d, "gap_mm")
+    tail = f" (short by {_mm(short)} mm)" if short is not None else ""
+    return f"The arm would fold too close to itself{tail}. Not moving."
+
+
+def _zh_self(d: Details) -> str:
+    short = _short(d, "gap_mm")
+    tail = f"（還差 {_mm(short)} mm）" if short is not None else ""
+    return f"手臂會太靠近自己的其他部位{tail}，已停止規劃"
+
+
 TEMPLATES: dict[str, dict[str, Template]] = {
     "en": {
         "JOINT_LIMIT": lambda d: f"Joint {d.get('joint', '')} would go past its limit. Not moving.".replace("  ", " "),
@@ -80,6 +92,7 @@ TEMPLATES: dict[str, dict[str, Template]] = {
         "TABLE_COLLISION": lambda d: "The arm would hit the table. Not moving.",
         "COLLISION": lambda d: "The arm would bump into something. Not moving.",
         "OBSTACLE_CLEARANCE": _en_obstacle,
+        "SELF_CLEARANCE": _en_self,
         "WORKSPACE": lambda d: f"That is outside the work area ({d.get('axis', '?')} axis). Not moving.",
         "UNREACHABLE": lambda d: "The arm cannot reach that spot.",
         "BAD_TARGET": lambda d: "That request is not valid. Check the values.",
@@ -105,6 +118,7 @@ TEMPLATES: dict[str, dict[str, Template]] = {
         "TABLE_COLLISION": lambda d: "會撞到桌面，已停止規劃",
         "COLLISION": lambda d: "手臂會碰到東西，已停止規劃",
         "OBSTACLE_CLEARANCE": _zh_obstacle,
+        "SELF_CLEARANCE": _zh_self,
         "WORKSPACE": lambda d: f"超出工作範圍（{d.get('axis', '?')} 軸），已停止規劃",
         "UNREACHABLE": lambda d: "手臂搆不到那個位置",
         "BAD_TARGET": lambda d: "指令內容有誤，請檢查數值",

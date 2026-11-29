@@ -133,8 +133,10 @@ class Guard:
             obstacle = start_gap - RELAX_TOLERANCE_MM
         self_limits: dict[frozenset[int], float] = {}
         for pair, (gap, _, _) in self.model.self_gaps(start, gripper).items():
-            if 0 <= gap < self.model.self_limit(pair):
-                self_limits[pair] = gap - RELAX_TOLERANCE_MM / 1000
+            # A pair that starts touching (halted in contact) gets a limit too, or it could not back out through the
+            # margin; how deep it may stay is the contact check's job.
+            if gap < self.model.self_limit(pair):
+                self_limits[pair] = max(gap, 0.0) - RELAX_TOLERANCE_MM / 1000
         return Thresholds(floor, obstacle, self.model.contact_depths(start, gripper), self_limits)
 
     def check_configuration(

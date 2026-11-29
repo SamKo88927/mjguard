@@ -2,34 +2,39 @@
 
 ## 0.6.0 (unreleased)
 
-Self-collision gets a planning margin, like the floor and obstacles. Nothing widens the envelope.
+Self-collision gets a planning margin, like the floor and obstacles; this closes the known gap listed in 0.5.0.
+Nothing widens the envelope.
 
-- `limits.self_clearance_mm` (default 5; 0 turns it off): plans keep every pair of arm links that MuJoCo would
-  collide (and each link and the robot's fixed base) at least this far apart. The pairs follow the existing contact
-  rules: excluded and parent-child pairs, pairs no arm joint moves relative to each other, and finger-to-finger pairs
-  are skipped. New refusal code `SELF_CLEARANCE` with the two bodies, `gap_mm` and `limit_mm`, and zh-TW/en
-  `message_human`. `get_limits` reports `self_clearance_mm`.
+- `limits.self_clearance_mm` (default 5; 0 turns it off): plans keep every pair of arm links that MuJoCo would collide
+  (and each link and the robot's fixed base) at least this far apart. The pairs follow the existing contact rules:
+  excluded and parent-child pairs (as MuJoCo filters them: a first link still counts against a base fixed to the world),
+  pairs no arm joint moves relative to each other, and finger-to-finger pairs are skipped. New refusal code
+  `SELF_CLEARANCE` with the two bodies, `gap_mm` and `limit_mm`, and zh-TW/en `message_human`. `get_limits` reports
+  `self_clearance_mm`.
 - Why: with only the contact check, plans could pass links a fraction of a millimetre apart and lag or sag closed the
   gap under physics. A random search with the margin off found fast folds that passed planning 0.6 to 4 mm from
-  self-contact and ended in `ENVELOPE_BREACH` on SO-ARM101, YAM and the test arm. Measured shrink of the closest
-  self gap, planned to measured: under 1 mm on the industrial arms, the SO-ARM100, the low-cost arm and PiPER; up to
-  4.4 mm on YAM and 6.8 mm on SO-ARM101. So the default is 5 mm, and the YAM and SO-ARM101 presets set 8 and 10 mm.
-  With those margins the same search found no breach.
-- Pairs already closer than the margin at rest (not touching) are allowed down to their rest gap less 2 mm and listed
-  by `mjguard check` (`self_gaps_allowed_from_rest_pose`): two on the low-cost arm (its upper arm sits 0.9 mm from
-  its base), two on YAM and one on SO-ARM101 at their preset margins. Every preset still passes its rest pose and its
-  end-to-end test.
-- An arm that starts inside the margin (sag, or a halt) may move, but no pair may get closer than it starts, each
-  pair on its own, as with the floor and obstacles.
-- The monitor is unchanged: contact stays the hard limit for self-collision. A measured self-gap limit would halt
-  arms for the sag the margin budgets for, without making contact any less likely.
+  self-contact and ended in `ENVELOPE_BREACH` on SO-ARM101, SO-ARM100, YAM and the test arm. Largest shrink of the
+  closest self gap, planned to measured, over 40 to 60 fast joint moves per arm (margin off; the industrial arms other
+  than UR10e at 5 mm): 1 mm or less on SO-ARM100, the low-cost arm, PiPER and the other industrial arms, 3.2 mm on UR10e
+  (one move in 40), 4.4 mm on YAM and 6.8 mm on SO-ARM101. So the default is 5 mm, and the YAM and SO-ARM101 presets set
+  8 and 10 mm. With the preset margins, 40 such moves per physics preset gave no breach (closest measured gap 2.2 mm,
+  UR10e); the search found no near-contact targets for the iiwa 14.
+- Pairs already closer than the margin at rest (not touching) are allowed down to their rest gap less 2 mm and listed by
+  `mjguard check` (`self_gaps_allowed_from_rest_pose`): two on the low-cost arm (its upper arm sits 0.9 mm from its
+  base), two on YAM, one on SO-ARM101 and one on xArm7 at their preset margins. Every preset still passes its rest pose
+  and its end-to-end test.
+- An arm that starts inside the margin (sag, or a halt) may move, but no pair may get closer than it starts, each pair
+  on its own, as with the floor and obstacles. An arm halted in self-contact can still back out: on the way out its
+  links pass through the margin.
+- The monitor is unchanged: contact stays the hard limit for self-collision. A measured self-gap limit would halt arms
+  for the sag the margin budgets for, without making contact any less likely.
 - Speed: distances come from `mj_geomDistance`, only for pairs whose bounding spheres are within the margin (MuJoCo
-  contacts with a geom margin missed pairs and overstated a capsule-to-cylinder gap by 15 mm). Checking a path costs
-  about 0.01 ms more per waypoint (+20 to 50% for `check_path`); a full plan is dominated by IK and did not get
-  measurably slower on any of the 13 presets.
+  contacts with a geom margin overstated a UR10e capsule-to-cylinder gap by 15 mm). Checking a path costs 0.01 to 0.02
+  ms more per waypoint (+25 to 70% for `check_path`); a full plan is dominated by IK and did not get measurably slower
+  on any of the 13 presets.
 - Correction to 0.5.0: the Z1 preset is kinematic because Menagerie's Z1 servos chatter between their force limits on
-  large moves (mujoco_menagerie#363), not because they cannot hold the arm against gravity (peak gravity torque is
-  about 15 N·m against 30-60 N·m limits). The preset comment now says so.
+  large moves (mujoco_menagerie#363), not because they cannot hold the arm against gravity (peak gravity torque is about
+  15 N·m against 30-60 N·m limits). The preset comment now says so.
 
 ## 0.5.0 (2026-11-28)
 

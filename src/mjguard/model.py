@@ -172,8 +172,8 @@ class ArmModel:
         # are the ones MuJoCo itself would collide (contype/conaffinity, parent and weld filter, <exclude>, explicit
         # <pair>), minus pairs whose relative pose no arm joint changes, minus pairs in contact at rest. Distances
         # come from mj_geomDistance, only for pairs whose bounding spheres are within the margin. MuJoCo's contact
-        # distances with geom_margin were tried first and rejected: they missed pairs inside the margin and put a
-        # capsule 19 mm from a cylinder that mj_geomDistance (witness points checked) put 3.9 mm away.
+        # distances with geom_margin were tried first and rejected: on the UR10e they put a capsule 19 mm from a
+        # cylinder that mj_geomDistance (witness points checked) put 3.9 mm away.
         self.self_margin = config.limits.self_clearance_mm / 1000
         self._self_pairs = self._self_candidates() if self.self_margin > 0 else np.zeros((0, 2), dtype=int)
         self._self_reach = m.geom_rbound[self._self_pairs[:, 0]] + m.geom_rbound[self._self_pairs[:, 1]]
@@ -211,8 +211,12 @@ class ArmModel:
             w1, w2 = int(weld[b1]), int(weld[b2])
             if w1 == w2:
                 return True
-            if filter_parent and (
-                (w1 > 0 and int(weld[m.body_parentid[w1]]) == w2) or (w2 > 0 and int(weld[m.body_parentid[w2]]) == w1)
+            # MuJoCo's parent filter skips a static parent: a first link still collides with a base bolted to the world.
+            if (
+                filter_parent
+                and w1 > 0
+                and w2 > 0
+                and (int(weld[m.body_parentid[w1]]) == w2 or int(weld[m.body_parentid[w2]]) == w1)
             ):
                 return True
             return (min(b1, b2) << 16) + max(b1, b2) in excluded

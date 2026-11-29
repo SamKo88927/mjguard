@@ -73,6 +73,23 @@ def test_an_arm_that_starts_inside_the_margin_may_move_away_but_not_closer() -> 
     assert guard.check_configuration(start, g)[0] is not None  # without the start gaps it is still refused
 
 
+def test_an_arm_halted_in_self_contact_can_back_out_through_the_margin() -> None:
+    """0.5.0's recovery rule: an arm halted touching itself may move away. On the way out its links pass 0 to 5 mm
+    apart, which must not be refused for being inside the margin."""
+    guard = Guard(three_link())
+    g = guard.model.home_gripper
+    touching = np.radians(np.add(NEAR, [0, 5, 0, 0]))  # finger into turret, hand into base: shallow contacts
+    assert guard.model.contacts(touching, g)
+    limits = guard.thresholds(touching, g)
+    out = np.radians(np.add(NEAR, [0, 2, 0, 0]))  # both pairs apart again, 1.4 and 4.1 mm
+    gaps = sorted(gap for gap, _, _ in guard.model.self_gaps(out, g).values())
+    assert gaps and all(0 < gap < 0.005 for gap in gaps)
+    assert guard.check_configuration(out, g, limits)[0] is None
+    deeper = np.radians(np.add(NEAR, [0, 6, 0, 0]))
+    refusal = guard.check_configuration(deeper, g, limits)[0]
+    assert refusal is not None and refusal.code == "COLLISION"
+
+
 def test_moving_away_from_inside_the_margin_runs() -> None:
     config = three_link()
     transport = SimTransport(config)

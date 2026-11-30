@@ -247,9 +247,11 @@ class RoArmTransport:
         q = np.array([frame["b"], frame["s"], frame["e"], frame["t"], frame["r"]], dtype=np.float64)
         return q, np.array([self.gripper.from_raw(float(frame["g"]))])
 
-    def _command(self, q: Vec, g: float, previous: Vec, period_s: float) -> None:
-        delta = float(np.max(np.abs(q - previous)))
-        # Ask for the speed that arrives in about one period, so motion stays continuous between waypoints.
+    def _command(self, q: Vec, g: float, previous: Vec, previous_g: float, period_s: float) -> None:
+        # Ask for the speed that arrives in about one period, so motion stays continuous between waypoints. The claw
+        # counts too (in firmware radians): a claw-only move would otherwise crawl at the minimum speed.
+        claw = abs(self.gripper.to_raw(g) - self.gripper.to_raw(previous_g))
+        delta = max(float(np.max(np.abs(q - previous))), claw)
         spd = int(np.clip(delta * STEPS_PER_RAD / max(period_s, 1e-3) * 1.15, 40, 2500))
         self._send_pose(q, self.gripper.to_raw(g), spd)
 
@@ -306,6 +308,7 @@ class RoArmTransport:
         g_start = float(measured_g[0])
         g_goal = g_start if gripper is None else float(gripper[0])
         previous: Vec = measured
+        previous_g = g_start
         recent: list[tuple[float, Vec]] = [(time.monotonic(), measured)]
         with self._fresh:
             seen = self._latest_t
@@ -319,8 +322,9 @@ class RoArmTransport:
                 stopped = True
                 break
             target = np.asarray(wp, dtype=np.float64)
-            self._command(target, g_start + (g_goal - g_start) * (i + 1) / n, previous, period_s)
-            previous = target
+            g_target = g_start + (g_goal - g_start) * (i + 1) / n
+            self._command(target, g_target, previous, previous_g, period_s)
+            previous, previous_g = target, g_target
             done += 1
             now = time.monotonic()
             recent = [(t, q) for t, q in recent if now - t <= PATH_WINDOW_S] + [(now, target)]
@@ -358,7 +362,11 @@ class RoArmTransport:
         while True:
             measured, measured_g = self.read()
             on_waypoint(measured, measured_g)
-            if float(np.max(np.abs(measured - previous))) < SETTLE_TOL_RAD or time.monotonic() > deadline:
+            # The claw counts, so a claw move reports where the jaws ended up; jaws blocked by an object just run
+            # out the settle time.
+            claw = abs(self.gripper.to_raw(float(measured_g[0])) - self.gripper.to_raw(g_goal))
+            settled = max(float(np.max(np.abs(measured - previous))), claw) < SETTLE_TOL_RAD
+            if settled or time.monotonic() > deadline:
                 break
             time.sleep(FEEDBACK_PERIOD_S)
         return FollowResult(False, done)

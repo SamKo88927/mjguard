@@ -12,6 +12,7 @@ Schema `mjguard-decision-record/v1`, one JSON object per line:
     refusal          {code, source, message, details, suggestion}; source from guard.SOURCES, "unknown" for a code
                      this version does not know (never mistaken for a guard verdict)
     followed_suggestion_of   replay_id of the previous refusal when this target is within 1 mm of its suggestion
+    executes         on an execute(plan_id) call: replay_id of the preview that made the plan
     executed         the motion's measured outcome: waypoints, clearances, tool_tracking_error_mm, joint_error_deg,
                      servo_loads (when the transport reports them)
 """
@@ -52,7 +53,7 @@ def _verdict(result: Record) -> str:
     if isinstance(result.get("refusal"), dict) and result.get("ok") is not True:
         return "refused"
     if result.get("ok") is True:
-        if "executed" in result:
+        if isinstance(result.get("executed"), dict):  # a preview says "executed": false
             return "executed"
         if "plan_id" in result:
             return "previewed"
@@ -62,6 +63,7 @@ def _verdict(result: Record) -> str:
 
 def to_records(lines: Iterable[str], cfg_version: str | None = None) -> Iterator[Record]:
     pending: tuple[tuple[float, float, float], str] | None = None
+    previews: dict[str, str] = {}  # plan_id -> replay_id of the preview that made it
     for line_no, raw in enumerate(lines, start=1):
         raw = raw.strip()
         if not raw:
@@ -97,6 +99,10 @@ def to_records(lines: Iterable[str], cfg_version: str | None = None) -> Iterator
             }
         if isinstance(result.get("executed"), dict):
             record["executed"] = result["executed"]
+        if isinstance(result.get("plan_id"), str) and record["verdict"] == "previewed":
+            previews[result["plan_id"]] = rid
+        if event.get("tool") == "execute" and arguments.get("plan_id") in previews:
+            record["executes"] = previews[arguments["plan_id"]]
         target = _point(arguments)
         if pending is not None and target is not None:
             point, from_id = pending
@@ -118,11 +124,25 @@ def _stats(values: list[float]) -> Record | None:
     }
 
 
+ARM_STILL_TOOLS = {"gripper"}
+
+
+def _ran_to_end(r: Record) -> bool:
+    """A motion whose end says something about model vs arm: it ran every waypoint (executed, or TARGET_MISSED:
+    ran but settled off target) and moved the arm. Stopped, paused and halted motions never reached their planned
+    end; a gripper-only move leaves the arm where it was."""
+    if not r.get("executed") or r.get("tool") in ARM_STILL_TOOLS:
+        return False
+    refusal = r.get("refusal")
+    return r.get("verdict") == "executed" or (refusal is not None and refusal.get("code") == "TARGET_MISSED")
+
+
 def summarize(records: list[Record]) -> Record:
     by_source: dict[str, int] = {}
     by_code: dict[str, int] = {}
     with_suggestion = followed = recovered = 0
     by_id = {r.get("replay_id"): r for r in records}
+    executed_previews = {r["executes"] for r in records if r.get("executes") and r.get("verdict") == "executed"}
     tracking: list[float] = []
     joint_error: dict[str, list[float]] = {}
     for r in records:
@@ -135,8 +155,11 @@ def summarize(records: list[Record]) -> Record:
         src = r.get("followed_suggestion_of")
         if src and src in by_id:
             followed += 1
-            recovered += r["verdict"] == "executed"
+            # Recovered: it ran, or it was a preview whose plan then ran through execute(plan_id).
+            recovered += r["verdict"] == "executed" or r["replay_id"] in executed_previews
         executed = r.get("executed") or {}
+        if not _ran_to_end(r):
+            continue
         if isinstance(executed.get("tool_tracking_error_mm"), int | float):
             tracking.append(float(executed["tool_tracking_error_mm"]))
         for joint, err in (executed.get("joint_error_deg") or {}).items():
@@ -152,7 +175,7 @@ def summarize(records: list[Record]) -> Record:
         "suggestions_followed": followed,
         "followed_and_executed": recovered,
     }
-    if tracking:
+    if tracking:  # motions that ran to their end and moved the arm (see _ran_to_end)
         summary["tool_tracking_error_mm"] = _stats(tracking)
         summary["abs_joint_error_deg"] = {j: _stats(v) for j, v in joint_error.items()}
     return summary

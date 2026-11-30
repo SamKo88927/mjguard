@@ -40,10 +40,10 @@ def with_camera(tmp_path: Path) -> Path:
     return path
 
 
-def arm(lag: float = 1.0) -> tuple[Executor, FakeFirmware, RoArmTransport]:
+def arm(lag: float = 1.0, hand: float = STOCK_GRIPPER.raw_open) -> tuple[Executor, FakeFirmware, RoArmTransport]:
     config = load("roarm_m3")
     home = Guard(config).model.home
-    fw = FakeFirmware([*home, STOCK_GRIPPER.raw_open], lag=lag)
+    fw = FakeFirmware([*home, hand], lag=lag)
     transport = RoArmTransport(fw, STOCK_GRIPPER)
     return Executor(config, transport), fw, transport
 
@@ -235,5 +235,39 @@ def test_state_says_moving_only_while_the_arm_runs() -> None:
         assert executor.move_joints({"shoulder": 120})["state"]["moving"] is False
         executor.events.flush()
         assert seen[0] is True  # the last progress event comes from the settled arm, after the motion
+    finally:
+        transport.close()
+
+
+def test_claw_opens_fully_alone_and_with_an_arm_move() -> None:
+    executor, fw, transport = arm(hand=STOCK_GRIPPER.raw_closed)
+    try:
+        r = executor.gripper(1.0)
+        assert r["ok"] is True and abs(float(fw.q[5]) - STOCK_GRIPPER.raw_open) < 0.05, (r, fw.q)
+        executor.gripper(0.5)  # closing: the stepped close, stops at the goal
+        assert abs(float(fw.q[5]) - STOCK_GRIPPER.to_raw(0.6)) < 0.05
+        r = executor.move_joints({"base": 20}, speed=1.0)
+        assert r["ok"] is True
+    finally:
+        transport.close()
+
+
+def test_arm_moved_by_hand_outside_its_range_can_move_back_in() -> None:
+    """Measured on the author's arm: torque off, base turned by hand, shoulder at -92.4 deg (range +-90, plans
+    +-88). Every motion used to be refused, including the ones back into range."""
+    config = load("roarm_m3")
+    limp = np.radians([95.9, -92.4, 161.4, 14.2, 3.3])
+    fw = FakeFirmware([*limp, STOCK_GRIPPER.raw_open])
+    fw.limp = True
+    transport = RoArmTransport(fw, STOCK_GRIPPER)
+    executor = Executor(config, transport)
+    try:
+        assert transport.torque_off() is True
+        assert executor.move_joints({"shoulder": -95})["refusal"]["code"] == "JOINT_LIMIT"  # the goal must be in range
+        r = executor.move_joints({"base": 14.3, "shoulder": -43.7, "elbow": 122.2, "wrist_pitch": -36.7}, speed=1.0)
+        assert r["ok"] is True, r
+        shoulder = [c["shoulder"] for c in fw.sent if c["T"] == 102]
+        assert min(shoulder) >= limp[1] - 1e-6  # never farther out than it started
+        assert transport.torque_off() is False
     finally:
         transport.close()

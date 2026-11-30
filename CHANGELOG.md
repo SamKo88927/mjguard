@@ -5,10 +5,11 @@
 A real-arm transport and the data to compare the model with the arm. Nothing widens the envelope.
 
 - `roarm_m3` preset (Waveshare RoArm-M3), bundled: primitive-shape MJCF from roarm-mcp 0.1.1, no download, no vendor
-  meshes.
+  meshes. Its 10 mm planning margin is a starting value, not yet measured on hardware.
 - `mjguard serve CONFIG --roarm DEVICE --gripper-map JSON|stock` drives the real arm over USB serial
   (`pip install 'mjguard[roarm]'`); `--roarm fake` runs a protocol stand-in. The transport (`mjguard.roarm`) is ported
-  from roarm-mcp's hardware-tested one: DTR/RTS asserted on open, port lock, non-blocking feedback, tracking watchdog
+  from the serial transport in roarm-mcp's open PR #12, which has driven a real arm; this port has run only against
+  the stand-in so far. It has: DTR/RTS asserted on open, port lock, non-blocking feedback, tracking watchdog
   that holds the measured pose, reopen once when the firmware goes silent, stepped claw close with contact detection.
   On start it reports the measured pose against the envelope and warns when torque looks off; it never moves on its own.
 - `[[attachments]]`: collision boxes fixed to an arm body (custom gripper, camera), checked against the floor,
@@ -23,6 +24,12 @@ A real-arm transport and the data to compare the model with the arm. Nothing wid
   (`suggestion.kind = "raised"`), searched upward to the millimetre when parts below the tool point need more. Before, the
   suggestion was the farthest safe point on the straight line from the tool, which on the RoArm-M3 often did not exist
   (the tool cannot point down along that line). Other suggestions have `kind = "on_the_way"`.
+- A joint that starts outside its planning range (an arm moved by hand with torque off: the author's RoArm-M3 read
+  shoulder -92.4 deg against a +-88 deg plan range) may now move back toward the range, never farther out; the goal
+  must be inside it. Before, every motion was refused, including the ones back into range.
+- Fix: a claw-only move on the RoArm transport crawled at the minimum servo speed and reported `ok` before the jaws
+  arrived (the speed and the settle check looked only at the arm joints). Found by a stand-in test before any
+  hardware run.
 - Fix: `state.moving` was true in refusals and in the final state of a finished motion (it reported the motion lock,
   held while planning). It is now true only while the transport runs waypoints.
 

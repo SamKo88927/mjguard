@@ -75,3 +75,35 @@ def test_cli_records_and_summary(config: RobotConfig, tmp_path: Path, capsys: py
     assert cli.main(["records", str(trace), "--summary"]) == 0
     assert json.loads(capsys.readouterr().out)["followed_and_executed"] == 1
     assert cli.main(["records", str(tmp_path / "missing.jsonl")]) == 2
+
+
+def test_preview_then_execute_counts_as_a_recovery(config: RobotConfig, tmp_path: Path) -> None:
+    trace = tmp_path / "trace.jsonl"
+    executor = Executor(config, SimTransport(config), Trace(trace))
+    s = executor.move_to(300, 0, 5)["refusal"]["suggestion"]
+    preview = executor.move_to(s["x_mm"], s["y_mm"], s["z_mm"], preview=True)
+    assert executor.execute(preview["plan_id"])["ok"] is True
+    executor.gripper(0.0)
+    records = list(to_records(trace.read_text().splitlines()))
+    assert records[1]["verdict"] == "previewed" and records[2]["executes"] == records[1]["replay_id"]
+    summary = summarize(records)
+    assert (summary["suggestions_followed"], summary["followed_and_executed"]) == (1, 1)
+    assert summary["tool_tracking_error_mm"]["n"] == 1  # the execute; not the preview, not the gripper move
+
+
+def test_stats_skip_motions_that_did_not_reach_their_end() -> None:
+    def line(tool: str, result: dict[str, object]) -> str:
+        return json.dumps({"tool": tool, "arguments": {}, "result": result})
+
+    ran = {"tool_tracking_error_mm": 2.0, "joint_error_deg": {"a": 1.0}}
+    halted = {"tool_tracking_error_mm": 90.0, "joint_error_deg": {"a": 40.0}}
+    lines = [
+        line("move_joints", {"ok": True, "executed": ran}),
+        line("move_joints", {"ok": False, "refusal": {"code": "TARGET_MISSED"}, "executed": ran}),
+        line("move_joints", {"ok": False, "refusal": {"code": "STOPPED"}, "executed": halted}),
+        line("move_joints", {"ok": False, "refusal": {"code": "ENVELOPE_BREACH"}, "executed": halted}),
+        line("gripper", {"ok": True, "executed": ran}),
+    ]
+    s = summarize(list(to_records(lines)))
+    assert s["tool_tracking_error_mm"] == {"n": 2, "median": 2.0, "max": 2.0}
+    assert s["abs_joint_error_deg"]["a"]["max"] == 1.0

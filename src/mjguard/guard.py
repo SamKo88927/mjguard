@@ -117,6 +117,8 @@ class Thresholds(NamedTuple):
     """Contacts the arm starts in: pair -> depth (m) it may keep."""
     self_limits: dict[frozenset[int], float]
     """Arm pairs that start inside the self-clearance margin: pair -> gap (m) they may not go below."""
+    joint_bounds: tuple[Vec, Vec] | None = None
+    """Joint range a waypoint may use: the planning range, widened to where a joint starts outside it."""
 
 
 class Guard:
@@ -133,11 +135,12 @@ class Guard:
         self.max_step = np.where(self.model.hinge, step, step * 0.05)  # slide joints: 3 deg ~ 2.6 mm at default
 
     # ------------------------------------------------------------------ single configurations
-    def check_joints(self, q: Vec) -> Refusal | None:
+    def check_joints(self, q: Vec, bounds: tuple[Vec, Vec] | None = None) -> Refusal | None:
         if len(q) != self.model.n or not np.all(np.isfinite(q)):
             return Refusal("BAD_TARGET", f"give {self.model.n} finite joint values")
+        lower, upper = bounds if bounds is not None else (self.lower, self.upper)
         for i, name in enumerate(self.config.joints):
-            if not (self.lower[i] - 1e-9 <= q[i] <= self.upper[i] + 1e-9):
+            if not (lower[i] - 1e-9 <= q[i] <= upper[i] + 1e-9):
                 unit = "deg" if self.model.hinge[i] else "mm"
                 factor = 180 / math.pi if self.model.hinge[i] else 1000.0
 
@@ -147,7 +150,7 @@ class Guard:
                 return Refusal(
                     "JOINT_LIMIT",
                     f"{name} would be {scale(float(q[i])):.1f} {unit}; allowed "
-                    f"{scale(float(self.lower[i])):.1f} to {scale(float(self.upper[i])):.1f} {unit}",
+                    f"{scale(float(lower[i])):.1f} to {scale(float(upper[i])):.1f} {unit}",
                     {"joint": name},
                 )
         return None
@@ -162,7 +165,9 @@ class Guard:
         Contacts the arm starts in (it was halted touching itself or the floor) may not get deeper, and no new
         contact may appear; contacts with a configured obstacle are never tolerated. Two arm links that start closer
         than their self-clearance limit may not get closer than they start (each pair on its own). The monitor
-        enforces the hard limits on the measured arm.
+        enforces the hard limits on the measured arm. A joint that starts outside its planning range (moved by
+        hand with torque off, or sagged past the joint margin) may move back toward it but not farther out; the
+        goal itself must be inside the range.
         """
         floor = self.limits.planning_clearance_mm
         start_clearance = self.model.clearance_mm(start, gripper)
@@ -178,7 +183,9 @@ class Guard:
             # margin; how deep it may stay is the contact check's job.
             if gap < self.model.self_limit(pair):
                 self_limits[pair] = max(gap, 0.0) - RELAX_TOLERANCE_MM / 1000
-        return Thresholds(floor, obstacle, self.model.contact_depths(start, gripper), self_limits)
+        start = np.asarray(start, float)
+        bounds = (np.minimum(self.lower, start), np.maximum(self.upper, start))
+        return Thresholds(floor, obstacle, self.model.contact_depths(start, gripper), self_limits, bounds)
 
     def check_configuration(
         self, q: Vec, gripper: Vec | None = None, thresholds: Thresholds | None = None
@@ -190,10 +197,10 @@ class Guard:
         self, q: Vec, gripper: Vec | None = None, thresholds: Thresholds | None = None
     ) -> tuple[Refusal | None, float, float]:
         """(refusal, floor clearance mm, obstacle gap mm) for one configuration."""
-        floor_mm, obstacle_mm, tolerated, self_limits = thresholds or Thresholds(
+        floor_mm, obstacle_mm, tolerated, self_limits, bounds = thresholds or Thresholds(
             self.limits.planning_clearance_mm, self.limits.planning_obstacle_mm, {}, {}
         )
-        refusal = self.check_joints(q)
+        refusal = self.check_joints(q, bounds)
         if refusal is not None:
             return refusal, math.nan, math.nan
         for c in self.model.contacts(q, gripper, tolerated):

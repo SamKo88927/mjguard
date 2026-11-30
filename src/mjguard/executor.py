@@ -276,6 +276,9 @@ def _merge_executed(*parts: Result) -> Result:
     gaps = [float(p["min_obstacle_gap_mm"]) for p in parts if "min_obstacle_gap_mm" in p]
     if gaps:
         merged["min_obstacle_gap_mm"] = min(gaps)
+    for key in ("joint_error_deg", "servo_loads"):  # where the last motion ended, like the tracking error
+        if key in parts[-1]:
+            merged[key] = parts[-1][key]
     return merged
 
 

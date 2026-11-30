@@ -41,8 +41,8 @@ Four decisions carry most of the weight.
 ## Refusals are for the model
 
 A bare "no" teaches a model nothing; it retries the same command or gives up. Every refusal carries a reason code
-and, when one exists, the farthest point along the straight line toward the target that passed every check. The
-point is rounded the way a model will send it back and re-planned before it is returned, so following it works.
+and, when one exists, the farthest point along the straight line toward the target that passed every check (for a
+target below the floor limit, the point right above it at the lowest height that plans). The point is rounded the way a model will send it back and re-planned before it is returned, so following it works.
 
 That last sentence took two bugs to make true. Both are below.
 

@@ -66,9 +66,11 @@ limit: plans keep arm links `self_clearance_mm` apart, because hobby servos sag 
 }
 ```
 
-The suggestion is the farthest point toward the target that passed every check, rounded the way a model will send
-it back, and re-planned deterministically, so following it (with the `tool_down` it names) is accepted. A property test sends random targets and
-follows every suggestion to keep it that way.
+The suggestion is the farthest point toward the target that passed every check (`kind: "on_the_way"`). A target
+below the floor limit instead gets the point right above it at the lowest height that plans (`kind: "raised"`): the
+straight line from the tool can pass where the arm cannot point the tool down at all. Either way the point is
+rounded the way a model will send it back and re-planned deterministically, so following it (with the `tool_down`
+it names) is accepted. A property test sends random targets and follows every suggestion to keep it that way.
 
 ## Built-in robots
 
@@ -299,9 +301,12 @@ else if (await confirm(drawGhost(preview.plan.path_mm))) await call("execute", {
 mjguard drives a `Transport`: anything that can report joint positions and follow a list of checked waypoints. The
 guard, the monitor and the MCP surface do not change between the simulator and an arm.
 
-It ships one real-arm transport, for the Waveshare RoArm-M3 over USB serial (the protocol, port handling and
-claw-closing logic were measured on hardware in [roarm-mcp](https://github.com/SamKo88927/roarm-mcp), the
-application this library was extracted from):
+It ships one real-arm transport, for the Waveshare RoArm-M3 over USB serial. The protocol, port handling and
+claw-closing logic are ported from the serial transport in
+[roarm-mcp](https://github.com/SamKo88927/roarm-mcp) (the application this library was extracted from; its open
+PR #12), which has driven the author's arm. **This port has so far run only against the protocol stand-in
+(`--roarm fake`), not on an arm.** The preset's 10 mm planning margin is not yet measured on hardware either: the
+bundled model compensates gravity, so simulation shows no servo sag.
 
 ```sh
 pip install 'mjguard[roarm]'

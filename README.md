@@ -84,8 +84,12 @@ one out of reach, stay above the hard clearance limit, follow the suggestion.
 | `yam` (I2RT) | `gen3` (Kinova) |
 | `z1` (Unitree) | `xarm7` (UFACTORY) |
 
+Plus `roarm_m3` (Waveshare RoArm-M3), bundled: a primitive-shape model from
+[roarm-mcp](https://github.com/SamKo88927/roarm-mcp), no download and no vendor meshes. It is the one preset with a
+real-arm transport in the package (see [Real hardware](#real-hardware)).
+
 Each preset's planning margin covers the tracking error its model's servos show in simulation (10 mm for most,
-40 mm for the Z1). Grippers are configured for the Panda, SO-ARM100, SO-ARM101, low-cost arm, PiPER and YAM.
+40 mm for the Z1). Grippers are configured for the Panda, SO-ARM100, SO-ARM101, low-cost arm, PiPER, YAM and RoArm-M3.
 
 ## Your own robot
 
@@ -125,7 +129,16 @@ name = "parts_bin"
 shape = "box"
 size_mm = [120, 160, 140]   # box: x, y, z; cylinder: diameter, height; sphere: diameter
 center_mm = [300, 0, 70]
+
+[[attachments]]             # boxes fixed to an arm body: a custom gripper, a camera, a cable clip
+name = "camera"
+body = "link6"              # moves with this body; millimetres in its frame
+size_mm = [70, 60, 50]      # full extents x, y, z
+center_mm = [0, -50, 60]
 ```
+
+Attachments are checked like the rest of the arm: against the floor, obstacles and the other links. Use them for
+anything on the wrist the MJCF does not have, or a refusal will not know the camera is there.
 
 ```sh
 mjguard check robot.toml     # loads it, checks the rest pose, prints the envelope
@@ -283,10 +296,32 @@ else if (await confirm(drawGhost(preview.plan.path_mm))) await call("execute", {
 
 ## Real hardware
 
-mjguard drives a `Transport`: anything that can report joint positions and follow a list of checked waypoints. It
-ships the MuJoCo simulator transport. A real arm needs a transport for its driver; the guard, the monitor and the
-MCP surface stay the same. [roarm-mcp](https://github.com/SamKo88927/roarm-mcp) is the RoArm-M3 application this
-library was extracted from.
+mjguard drives a `Transport`: anything that can report joint positions and follow a list of checked waypoints. The
+guard, the monitor and the MCP surface do not change between the simulator and an arm.
+
+It ships one real-arm transport, for the Waveshare RoArm-M3 over USB serial (the protocol, port handling and
+claw-closing logic were measured on hardware in [roarm-mcp](https://github.com/SamKo88927/roarm-mcp), the
+application this library was extracted from):
+
+```sh
+pip install 'mjguard[roarm]'
+mjguard serve roarm_m3 --roarm fake --gripper-map stock                 # protocol stand-in: a dry run, nothing moves
+mjguard serve roarm_m3 --roarm /dev/ttyUSB0 --gripper-map claw.json --trace run.jsonl
+```
+
+- On start it reads the arm, prints the measured pose and whether it is inside the envelope, and warns when every
+  servo load reads 0 (torque off: the arm was moved by hand). Nothing moves until a motion tool is called.
+- `--gripper-map` is required: `{"raw_closed": 3.13, "raw_open": 1.57}` measured on your claw, or `stock`.
+- Waypoints stream at most 20 per second. Feedback is requested without blocking the stream; the transport stops and
+  holds the measured pose when the arm falls more than 0.35 rad behind the recent targets or stops answering.
+- The claw closes in small steps and stops at the first step it falls behind (contact), then backs off and holds.
+- The port is opened with DTR and RTS asserted (otherwise macOS resets the arm's ESP32) and locked against a second
+  program.
+
+Every motion result reports how far the arm ended from the plan: `tool_tracking_error_mm`, `joint_error_deg` per joint
+(measured minus planned) and, from the RoArm transport, raw `servo_loads`. `mjguard records run.jsonl --summary`
+turns a trace into decision records and counts: refusals by source (guard, monitor, state, input), suggestions
+followed and then executed, and the median and maximum model-to-arm error.
 
 `stop()` and `pause()` are software stops. On real hardware a physical e-stop is the only real emergency stop.
 

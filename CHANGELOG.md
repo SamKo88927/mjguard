@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+A real-arm transport and the data to compare the model with the arm. Nothing widens the envelope.
+
+- `roarm_m3` preset (Waveshare RoArm-M3), bundled: primitive-shape MJCF from roarm-mcp 0.1.1, no download, no vendor
+  meshes.
+- `mjguard serve CONFIG --roarm DEVICE --gripper-map JSON|stock` drives the real arm over USB serial
+  (`pip install 'mjguard[roarm]'`); `--roarm fake` runs a protocol stand-in. The transport (`mjguard.roarm`) is ported
+  from roarm-mcp's hardware-tested one: DTR/RTS asserted on open, port lock, non-blocking feedback, tracking watchdog
+  that holds the measured pose, reopen once when the firmware goes silent, stepped claw close with contact detection.
+  On start it reports the measured pose against the envelope and warns when torque looks off; it never moves on its own.
+- `[[attachments]]`: collision boxes fixed to an arm body (custom gripper, camera), checked against the floor,
+  obstacles and the arm like every other link.
+- Motion results add `executed.joint_error_deg` (measured minus planned, per joint) and, when the transport reports
+  them, `executed.servo_loads`.
+- `mjguard records TRACE.jsonl [--summary] [--config CONFIG]`: decision records (`mjguard-decision-record/v1`), one per
+  traced call: verdict, refusal source, whether it followed the previous suggestion, and the measured outcome. The
+  summary counts refusals by source and code, suggestions followed and executed, and model-to-arm error statistics.
+  `guard.SOURCES` maps every refusal code to its layer; a test keeps it complete.
+- A target below the floor limit now suggests the point right above it at the lowest height that plans
+  (`suggestion.kind = "raised"`), searched upward to the millimetre when parts below the tool point need more. Before, the
+  suggestion was the farthest safe point on the straight line from the tool, which on the RoArm-M3 often did not exist
+  (the tool cannot point down along that line). Other suggestions have `kind = "on_the_way"`.
+- Fix: `state.moving` was true in refusals and in the final state of a finished motion (it reported the motion lock,
+  held while planning). It is now true only while the transport runs waypoints.
+
 ## 0.6.0 (2026-11-29)
 
 Self-collision gets a planning margin, like the floor and obstacles; this closes the known gap listed in 0.5.0.

@@ -18,6 +18,7 @@ classifiers = [
 dependencies = ["mcp>=1.30,<2", "mujoco>=3.2", "numpy>=1.26", "pydantic>=2.7", "robot_descriptions>=1.15"]
 
 [project.optional-dependencies]
+roarm = ["pyserial>=3.5"]
 menagerie = []  # kept for compatibility; Menagerie support is now included
 
 [project.scripts]

@@ -100,6 +100,24 @@ class Obstacle:
 
 
 @dataclass(frozen=True)
+class Attachment:
+    """A collision box fixed to one of the arm's bodies: a custom gripper, a camera, a cable clip. Millimetres, in
+    that body's frame. It moves with the body, so every check keeps it clear of the floor, obstacles and the arm."""
+
+    name: str
+    body: str
+    size_mm: tuple[float, float, float]
+    """Full extents [x, y, z]."""
+    center_mm: tuple[float, float, float]
+
+    def __post_init__(self) -> None:
+        if len(self.size_mm) != 3 or not all(math.isfinite(v) and v > 0 for v in self.size_mm):
+            raise ConfigError(f"attachment {self.name!r}: size_mm must be 3 positive numbers")
+        if len(self.center_mm) != 3 or not all(math.isfinite(v) for v in self.center_mm):
+            raise ConfigError(f"attachment {self.name!r}: center_mm must be [x, y, z]")
+
+
+@dataclass(frozen=True)
 class Gripper:
     joints: tuple[str, ...]
     closed: tuple[float, ...]
@@ -151,6 +169,7 @@ class RobotConfig:
     """Position actuators for the arm joints, in the same order. Empty: the simulator moves joints kinematically."""
     gripper: Gripper | None = None
     obstacles: tuple[Obstacle, ...] = ()
+    attachments: tuple[Attachment, ...] = ()
     limits: Limits = field(default_factory=Limits)
     ui: Ui = field(default_factory=Ui)
 
@@ -166,6 +185,9 @@ class RobotConfig:
         names = [o.name for o in self.obstacles]
         if len(set(names)) != len(names):
             raise ConfigError("obstacle names must be unique")
+        names = [a.name for a in self.attachments]
+        if len(set(names)) != len(names):
+            raise ConfigError("attachment names must be unique")
 
 
 def _menagerie(name: str) -> Path:
@@ -232,6 +254,16 @@ def from_dict(data: dict[str, Any], base: Path) -> RobotConfig:
                 center_mm=tuple(float(v) for v in _require(o, "center_mm", f"obstacles[{i}]")),  # type: ignore[arg-type]
             )
         )
+    attachments: list[Attachment] = []
+    for i, a in enumerate(data.get("attachments", [])):
+        attachments.append(
+            Attachment(
+                name=str(a.get("name", f"attachment_{i + 1}")),
+                body=str(_require(a, "body", f"attachments[{i}]")),
+                size_mm=tuple(float(v) for v in _require(a, "size_mm", f"attachments[{i}]")),  # type: ignore[arg-type]
+                center_mm=tuple(float(v) for v in _require(a, "center_mm", f"attachments[{i}]")),  # type: ignore[arg-type]
+            )
+        )
     return RobotConfig(
         name=str(data.get("name", "robot")),
         mjcf=resolve_mjcf(str(_require(model, "mjcf", "model")), base),
@@ -246,6 +278,7 @@ def from_dict(data: dict[str, Any], base: Path) -> RobotConfig:
         gravity_compensation=bool(arm.get("gravity_compensation", False)),
         gripper=gripper,
         obstacles=tuple(obstacles),
+        attachments=tuple(attachments),
         limits=limits,
         ui=ui,
     )

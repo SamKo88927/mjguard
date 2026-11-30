@@ -316,6 +316,7 @@ class Executor:
         self._view = ArmModel(config)
         self._view_lock = threading.Lock()
         self._motion = threading.Lock()
+        self._following = threading.Event()  # set only while the transport runs waypoints
         self._stop = threading.Event()
         self._pause = threading.Event()
         self._plans: dict[str, PendingMotion | PendingSequence] = {}  # only touched inside the motion lock
@@ -351,7 +352,7 @@ class Executor:
         x, y, z = self._tool_mm(pos)
         state: Result = {
             "backend": self.transport.name,
-            "moving": self._motion.locked(),
+            "moving": self._following.is_set(),
             "paused": self._paused is not None,
             "stop_latched": self._latched.is_set(),
             "tool": {"x_mm": x, "y_mm": y, "z_mm": z, "axis": [round(float(v), 3) for v in axis]},
@@ -1054,13 +1055,17 @@ class Executor:
             "motion_started", tool=tool, waypoints=n, duration_s=round(n * period, 2), resumed=resumed, **tags
         )
         try:
-            followed = self.transport.follow(
-                plan.waypoints,
-                gripper,
-                period,
-                lambda: self._stop.is_set() or self._pause.is_set() or bool(breach),
-                monitor,
-            )
+            self._following.set()
+            try:
+                followed = self.transport.follow(
+                    plan.waypoints,
+                    gripper,
+                    period,
+                    lambda: self._stop.is_set() or self._pause.is_set() or bool(breach),
+                    monitor,
+                )
+            finally:
+                self._following.clear()
             final = self.transport.read()
             if not breach:
                 monitor(*final)  # after the servos settle: what the arm holds now must be inside the envelope too
@@ -1108,7 +1113,18 @@ class Executor:
             "min_clearance_mm": round(lowest[0], 1),
             **({"min_obstacle_gap_mm": round(closest[0], 1)} if math.isfinite(closest[0]) else {}),
             "tool_tracking_error_mm": tracking_mm,
+            # Where each joint settled relative to the plan's end, measured - planned (deg; mm for slide joints): the
+            # residual between the model and the arm.
+            "joint_error_deg": {
+                j: round(math.degrees(float(m - p)) if hinge else float(m - p) * 1000, 2)
+                for j, m, p, hinge in zip(
+                    self.config.joints, final[0], plan.waypoints[-1], self.guard.model.hinge, strict=True
+                )
+            },
         }
+        loads = getattr(self.transport, "last_loads", None)
+        if loads:
+            executed["servo_loads"] = dict(loads)  # raw firmware units, as the transport reported them
         state = self._state(*final)
         result: Result = {
             "ok": refusal is None,

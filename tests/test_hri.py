@@ -443,13 +443,14 @@ def test_zh_tw_messages_are_plain_and_specific(config: RobotConfig) -> None:
     r = ex.move_to(300, 0, 5)["refusal"]
     assert r["message_human"] == "會太靠近桌面（還差 25 mm），已停止規劃"
     assert r["message"].startswith("target z is")  # the model still gets English with numbers
-    assert "可以改去途中安全的位置" in r["suggestion"]["human"]
+    assert r["suggestion"]["human"] == "可以改去目標正上方、允許的最低高度 (300.0, 0.0, 31.0) mm"
 
     with_bin = make_config(obstacles=[BIN], ui={"lang": "zh-TW"})
     ex = Executor(with_bin, SimTransport(with_bin))
     assert ex.lang == "zh-TW"
     r = ex.move_to(300, 0, 150)["refusal"]
     assert r["code"] == "OBSTACLE_CLEARANCE" and r["message_human"] == "會太靠近 bin（還差 10 mm），已停止規劃"
+    assert r["suggestion"]["kind"] == "on_the_way" and "可以改去途中安全的位置" in r["suggestion"]["human"]
     en = humanize(
         {"code": "OBSTACLE_CLEARANCE", "details": {"obstacle": "obstacle 'bin'", "gap_mm": 5, "limit_mm": 20}}, "en"
     )

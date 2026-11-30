@@ -23,6 +23,7 @@ TARGETS: dict[str, tuple[float, float, float]] = {
     "low_cost_robot_arm": (-115, -30, 84),
     "panda": (450, 100, 250),
     "piper": (287, 74, 191),
+    "roarm_m3": (250, 60, 80),
     "so_arm100": (47, -185, 150),
     "so_arm101": (90, -287, 130),
     "ur10e": (-272, 501, 347),
@@ -86,7 +87,7 @@ def test_preset(preset: str) -> None:
 
 def test_grippers_configured() -> None:
     with_gripper = {p for p in presets() if load(p).gripper is not None}
-    assert with_gripper == {"panda", "so_arm100", "so_arm101", "low_cost_robot_arm", "piper", "yam"}
+    assert with_gripper == {"panda", "so_arm100", "so_arm101", "low_cost_robot_arm", "piper", "yam", "roarm_m3"}
 
 
 @pytest.mark.parametrize(("preset", "xy"), [("ur5e", (400, 150)), ("panda", (450, 100))])

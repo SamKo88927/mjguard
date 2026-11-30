@@ -37,6 +37,47 @@ CODES = {
     "TARGET_MISSED": "the arm ran the checked path but settled too far from its end (overloaded or weak servos)",
 }
 
+SOURCES: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "JOINT_LIMIT",
+            "TABLE_CLEARANCE",
+            "TABLE_COLLISION",
+            "COLLISION",
+            "OBSTACLE_CLEARANCE",
+            "SELF_CLEARANCE",
+            "WORKSPACE",
+            "UNREACHABLE",
+        ),
+        "guard",
+    ),
+    **dict.fromkeys(("ENVELOPE_BREACH", "TARGET_MISSED"), "monitor"),
+    **dict.fromkeys(
+        (
+            "BUSY",
+            "STOPPED",
+            "PAUSED",
+            "STOP_LATCHED",
+            "NOTHING_TO_RESUME",
+            "PLAN_UNKNOWN",
+            "PLAN_EXPIRED",
+            "PLAN_USED",
+            "PLAN_STALE",
+        ),
+        "state",
+    ),
+    **dict.fromkeys(("BAD_TARGET", "POSE_UNKNOWN"), "input"),
+    "INTERNAL_ERROR": "internal",
+}
+"""Which layer each refusal code comes from. guard: the plan was refused in the model, nothing moved. monitor: the
+arm moved and what it measurably did broke a hard limit or missed the target. state: the request was fine, the
+system was not in a state to run it. input: the request was malformed. internal: a fault in the server."""
+
+
+RAISE_SEARCH_MM = 150.0
+RAISE_STEP_MM = 10.0
+"""A target below the floor limit gets a suggestion right above it, searched up to this far above the limit."""
+
 
 @dataclass
 class Refusal:
@@ -356,6 +397,46 @@ class Guard:
         plan = self.plan_pose(current, target, direction, gripper, line)
         if not isinstance(plan, Refusal) or plan.code == "BAD_TARGET":
             return plan
+        height = (float(target[2]) - self.model.floor_z) * 1000
+        if plan.code == "TABLE_CLEARANCE" and height < self.limits.planning_clearance_mm:
+            # The target itself is too low: the useful alternative is right above it, at the lowest allowed height.
+            # (The straight line from the current tool point may pass where the tool cannot point down at all.)
+            # Parts below the tool point (a claw, a camera) can need more than the tool's limit: search upward for
+            # the lowest whole millimetre that plans, up to RAISE_SEARCH_MM above the limit.
+            def at(z_mm: float) -> Vec:
+                p = target.copy()
+                p[2] = self.model.floor_z + z_mm / 1000
+                return np.round(p * 10000) / 10000
+
+            def ok(z_mm: float) -> bool:
+                return isinstance(self.plan_pose(current, at(z_mm), direction, gripper, line), Plan)
+
+            low = float(math.ceil(self.limits.planning_clearance_mm + 1))
+            found: float | None = low if ok(low) else None
+            bad = low
+            z = low + RAISE_STEP_MM
+            while found is None and z <= low + RAISE_SEARCH_MM:  # high targets can be out of reach: scan up
+                if ok(z):
+                    found = z
+                else:
+                    bad, z = z, z + RAISE_STEP_MM
+            if found is not None:
+                while found - bad > 1:
+                    mid = float(math.ceil((bad + found) / 2))
+                    bad, found = (bad, mid) if ok(mid) else (mid, found)
+            if found is not None:
+                raised = at(found)
+                plan.suggestion = {
+                    "x_mm": _mm(float(raised[0])),
+                    "y_mm": _mm(float(raised[1])),
+                    "z_mm": _mm(float(raised[2]) - self.model.floor_z),
+                    "tool_down": direction is not None,
+                    "path": "line" if line else "joint",
+                    "kind": "raised",
+                    "note": "the target's x and y at the lowest height plans allow; send it with the same tool_down "
+                    "and path",
+                }
+                return plan
         start, _ = self.model.tool(current)
         good: Vec | None = None
         lo, hi = 0.0, 1.0
@@ -373,6 +454,7 @@ class Guard:
                 "z_mm": _mm(float(good[2]) - self.model.floor_z),
                 "tool_down": direction is not None,
                 "path": "line" if line else "joint",
+                "kind": "on_the_way",
                 "fraction": round(lo, 2),
                 "note": f"farthest checked-safe point on the straight line toward the target ({lo:.0%} of the way); "
                 "send it with the same tool_down and path",

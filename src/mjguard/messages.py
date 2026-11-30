@@ -151,6 +151,10 @@ def suggestion_text(suggestion: dict[str, Any], lang: str) -> str:
     x, y, z = (suggestion.get(k) for k in ("x_mm", "y_mm", "z_mm"))
     where = f"({x}, {y}, {z}) mm"
     fraction = suggestion.get("fraction")
+    if suggestion.get("kind") == "raised":
+        if lang == "zh-TW":
+            return f"可以改去目標正上方、允許的最低高度 {where}"
+        return f"Right above the target at the lowest allowed height: {where}."
     if lang == "zh-TW":
         part = f"，約目標的 {fraction:.0%}" if isinstance(fraction, int | float) else ""
         return f"可以改去途中安全的位置 {where}{part}"

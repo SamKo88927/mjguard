@@ -1,0 +1,30 @@
+# Waveshare RoArm-M3 (5 joints + claw), primitive model from roarm-mcp (bundled, no download, no vendor meshes).
+# Runs in simulation by default; `mjguard serve roarm_m3 --roarm /dev/ttyUSB0 --gripper-map claw.json` drives the
+# real arm over its USB serial JSON protocol (pip install 'mjguard[roarm]').
+# Hobby servos carry gravity themselves, so the planning margin is larger than roarm-mcp's 3 mm tracking budget.
+# A custom claw or a camera on the wrist: add [[attachments]] boxes on body "link5" (z points to the fingertips).
+name = "roarm_m3"
+
+[model]
+mjcf = "models/roarm_m3.xml"
+floor_geom = "table"
+keyframe = "home"
+
+[arm]
+joints = ["base", "shoulder", "elbow", "wrist_pitch", "wrist_roll"]
+tcp_site = "tcp"
+tool_axis = "z"
+actuators = ["base", "shoulder", "elbow", "wrist_pitch", "wrist_roll"]
+
+[gripper]
+joints = ["gripper"]
+closed = [0.0]
+open = [1.2]
+actuator = "gripper"
+ctrl_closed = 0.0
+ctrl_open = 1.2
+
+[limits]
+min_clearance_mm = 15
+planning_margin_mm = 10
+max_joint_speed_dps = 45

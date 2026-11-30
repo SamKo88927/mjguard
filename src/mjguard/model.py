@@ -38,6 +38,7 @@ def _name(m: Any, kind: Any, i: int) -> str:
 
 
 OBSTACLE_PREFIX = "mjguard_obstacle:"
+ATTACHMENT_PREFIX = "mjguard_attachment:"
 
 
 class ArmModel:
@@ -334,7 +335,7 @@ class ArmModel:
 
     @staticmethod
     def _compile(config: RobotConfig) -> Any:
-        if not config.obstacles and not config.gravity_compensation:
+        if not config.obstacles and not config.attachments and not config.gravity_compensation:
             return mj.MjModel.from_xml_path(str(config.mjcf))
         spec = mj.MjSpec.from_file(str(config.mjcf))
         if config.gravity_compensation:
@@ -360,6 +361,18 @@ class ArmModel:
             x, y, z = (v / 1000 for v in o.center_mm)
             geom.pos = [x, y, floor_z + z]
             geom.rgba = [0.95, 0.55, 0.2, 0.55]
+            geom.contype, geom.conaffinity = 1, 1
+        bodies = {b.name: b for b in spec.bodies}
+        for a in config.attachments:
+            if a.body not in bodies or a.body == "world":
+                raise ConfigError(f"attachment {a.name!r}: the model has no body {a.body!r}")
+            geom = bodies[a.body].add_geom()
+            geom.name = ATTACHMENT_PREFIX + a.name
+            geom.type = mj.mjtGeom.mjGEOM_BOX
+            geom.size = [v / 2000 for v in a.size_mm]
+            geom.pos = [v / 1000 for v in a.center_mm]
+            geom.density = 0.0
+            geom.rgba = [0.3, 0.6, 0.95, 0.35]
             geom.contype, geom.conaffinity = 1, 1
         return spec.compile()
 

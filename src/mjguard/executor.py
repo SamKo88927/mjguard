@@ -821,7 +821,7 @@ class Executor:
         clear from there? Step 0's start was checked by execute() (START_TOLERANCE, as for single plans).
 
         A later step starts where the previous step was PLANNED to end, and no transport tracks a plan exactly: under
-        physics the measured tool point settles <1 to 36 mm from the plan, depending on the arm. The tolerance is the
+        physics the measured tool point settles <1 to 19 mm from the plan, depending on the arm. The tolerance is the
         config's planning margin, the tracking error its plans already budget for above the hard limits: within it,
         the previous step got where it was meant to; beyond it (an arm that was blocked, slipped or never arrived),
         the approved route no longer describes the arm. The tool point is compared, not each joint: a config budgets

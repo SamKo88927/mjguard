@@ -48,8 +48,10 @@ Every motion is planned into joint-space waypoints, and **every waypoint** is ch
 
 While the motion runs, and again after the servos settle, a monitor checks what the robot **actually** did and
 halts it (`ENVELOPE_BREACH`) if the measured arm crosses a hard limit (floor or obstacle) or touches anything. Plans keep a margin
-(10 mm by default) above that limit: under physics, the UR5e and Panda presets settle about 6 mm below their plan,
-and a test pins that they stay above the hard limit. Self-collision works the same way with contact as the hard
+(10 mm by default) above that limit for tracking error. In simulation the industrial presets settle within about
+1 mm of their plan, because they simulate the arm controller's gravity compensation (UR5e 0.5 mm, Panda 0.2 mm, worst
+of a pick-and-place loop); the hobby-servo presets settle farther off (up to 19 mm on SO-ARM101, inside its 20 mm margin). Tests
+pin both that the measured arm stays above the hard limit and that the UR5e and Panda arrive. Self-collision works the same way with contact as the hard
 limit: plans keep arm links `self_clearance_mm` apart, because hobby servos sag links up to 7 mm closer than planned.
 
 ## Refusals a model can use
@@ -73,7 +75,7 @@ follows every suggestion to keep it that way.
 ## Built-in robots
 
 Thirteen arms from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), downloaded on first use.
-CI runs every one of them end to end with its own servos under gravity: reach a target, refuse one in the table and
+CI runs every one of them end to end with its own servos under gravity (the Z1 kinematically, see below): reach a target, refuse one in the table and
 one out of reach, stay above the hard clearance limit, follow the suggestion.
 
 | Hobby and research | Collaborative and industrial |
@@ -84,8 +86,10 @@ one out of reach, stay above the hard clearance limit, follow the suggestion.
 | `yam` (I2RT) | `gen3` (Kinova) |
 | `z1` (Unitree) | `xarm7` (UFACTORY) |
 
-Each preset's planning margin covers the tracking error its model's servos show in simulation (10 mm for most,
-40 mm for the Z1). Grippers are configured for the Panda, SO-ARM100, SO-ARM101, low-cost arm, PiPER and YAM.
+Each preset's planning margin covers the tracking error its model's servos show in simulation: 10 mm for most, 15 mm
+for SO-ARM100 and xArm7, 20 mm for SO-ARM101, 25 mm for the iiwa 14. The Z1 is simulated kinematically, because
+Menagerie's Z1 servos chatter between their force limits on large moves
+([mujoco_menagerie#363](https://github.com/google-deepmind/mujoco_menagerie/issues/363)). Grippers are configured for the Panda, SO-ARM100, SO-ARM101, low-cost arm, PiPER and YAM.
 
 ## Your own robot
 
@@ -205,8 +209,8 @@ and step 0 must start within 0.5° (or 0.5 mm) of where the preview measured the
 the arm again:
 
 - *Is the arm where this step starts?* A later step starts where the previous step was planned to end, and no arm
-  tracks a plan exactly: under physics the measured tool point settles from under 1 mm (low-cost arm) to 36 mm (Z1)
-  from the plan, depending on the robot. So the tool point may be up to the config's `planning_margin_mm` (at least
+  tracks a plan exactly: in simulation the measured tool point settles from under 1 mm (most presets) to about 19 mm
+  (SO-ARM101) from the plan, depending on the robot. So the tool point may be up to the config's `planning_margin_mm` (at least
   0.5 mm) from that planned end. The margin is the tracking error a config already budgets for: plans keep it above
   the hard limits so the measured arm may be that far off and stay safe. Within it, the previous step got where it
   was meant to; beyond it (an arm that was blocked, slipped or never arrived) the route the person approved no longer
@@ -218,11 +222,12 @@ the arm again:
   waypoint filled in at the guard's joint step, as `resume()` does. A box put on the table after the preview refuses
   the step that would reach it.
 
-Measured with a pick-and-place loop on every physics preset (worst tool error / margin): every preset passes at
-speed 0.3, for example Panda 6/10, iiwa14 18/25, SO-ARM101 18/20, Z1 36/40, RoArm-M3 1/8 mm. At 0.5 all but Kinova
-Gen3 pass (UR5e 8.4/10). At 1.0 Gen3 and UR5e (12.3/10) are refused. Gen3 really does not arrive (15 to 92 mm off at
-0.5 and above; single moves can end over 100 mm off even at 0.3): exactly what the check is for. Several presets run
-close to their margin, so a heavier payload or a faster speed can make a later step stale.
+Measured in simulation with a pick-and-place loop on every preset (`scripts/measure_tracking.py`; worst settled tool
+error of any step / margin, mjguard 0.6.0): every preset completes it at speed 0.3 and 0.5, for example Panda 0.2/10,
+UR5e 0.5/10, iiwa14 0.2/25, SO-ARM100 2.4/15, SO-ARM101 19/20 mm. At 1.0 all but Kinova Gen3 complete it; Gen3's
+return to rest ended 74 mm off and was refused with `TARGET_MISSED`, and on some paths it misses at lower speeds too
+(a test pins a 19 mm miss): exactly what the check is for. SO-ARM101 runs close to its margin, so a heavier payload
+can make a later step stale. These are simulated servos; a real arm needs its own measurement.
 
 A refusal, breach, stop or pause halts the rest. The result has `sequence: {steps, completed, halted_at}`, one record
 per step that ran (`steps`: `index`, `tool`, `ok`, `executed`) and the `refusal` with its `details.step`. `pause()`

@@ -55,7 +55,8 @@ fails without the fix.
 same target twice could choose two different joint solutions, one of whose paths collided. A property test that
 follows every suggestion caught it. Fix: the same request always gives the same answer (seeds are derived per call).
 
-**Servo sag ate the safety margin.** Under physics with the models' own position servos, the UR5e and Panda settle
+**Servo sag ate the safety margin.** Under physics with the models' own position servos (before 0.5.0, which added
+simulated gravity compensation to the industrial presets; they now settle within about 1 mm), the UR5e and Panda settled
 about 6 mm below their plan. A move planned to exactly 30 mm above the table ended at 26 mm and reported success.
 Fix: plans keep a margin above a hard limit, and the monitor enforces the hard limit on the measured arm, including
 after settling. A physics test on both arms pins it.
